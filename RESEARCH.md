@@ -8,6 +8,98 @@ As of October 2026, Apple M1 PCIe and DART support are established Linux platfor
 
 A September 2026 kernel series adds initial USB4/Thunderbolt support for Apple M1/M2/M3 SoCs. It describes Apple ACIO as containing the USB4 router, NHI and DART, with those functions dynamically populated around the ACIO co-processor. This is a major dependency for an Apple Silicon eGPU path because the external PCIe transport cannot be treated as a conventional PC Thunderbolt root complex.
 
+### 2026-11-23 weekly watch (2026-11-16 → 2026-11-23)
+
+**Support status**
+
+- Asahi docs now split "Thunderbolt" on M1/M1 Pro/Max/Ultra and M2/M2 Pro/Max/Ultra into *Thunderbolt (Base)* = `linux-asahi`, *Thunderbolt PCIe Adaptor* = WIP and *Thunderbolt DP Adaptor* = WIP ([AsahiLinux/docs@0cd7d0b](https://github.com/AsahiLinux/docs/commit/0cd7d0b29a), [@a1ff031](https://github.com/AsahiLinux/docs/commit/a1ff0317e5)). The USB4 router/NHI base is downstream-available; the PCIe tunnel adaptor that an eGPU needs is still WIP in Asahi.
+- Sven Peter's "Initial USB4/Thunderbolt support for Apple M1/M2/M3 SoCs" series: no new revision this week (latest is still [v2, 2026-09-06](https://patchwork.kernel.org/series/1159177/)).
+
+**BAR/resources (eGPU-relevant precedent)**
+
+- [aurora-silicon/linux#2154](https://github.com/aurora-silicon/linux/pull/2154) (open): on T600x/T602x tunnel ports (`tunnel_cold_init`), `PORT_PREFMEM_ENABLE` (port reg `0x994`) was never written, so every CPU read of a BAR behind the root port's prefetchable window returned all-ones with no AER. Found on a 16" M1 Max with an **Intel Arc Pro B60 in a Sonnet Breakaway Box over USB4**; one write to the register made BAR0 and VRAM readable. On T8103 with `apple,pciec-kernel-init` the existing `kernel_init` hook already writes it. This is the first public report of a discrete GPU's BARs being reachable over an Apple USB4 PCIe tunnel, and it confirms that a correct bridge window is not enough: the Apple port block has its own prefetchable-window enable.
+- Upstream PCI: Ilpo Järvinen, "PCI: Serialize bridge window sizing and resource assignment" [v1](https://patchwork.kernel.org/series/1212933/) / [v2](https://patchwork.kernel.org/series/1217402/) (2026-11-20). It closes races between hotplug/rescan sizing and BAR resize (including a bridge window programmed over RAM) and prepares a follow-up that sizes already-assigned bridge windows properly. This affects hotplugged eGPU resource assignment and later ReBAR.
+
+**DART/IOMMU and device tree (M1)**
+
+- [aurora-silicon/linux@2830de2](https://github.com/aurora-silicon/linux/commit/2830de22ef4a): t8103/t8112/t600x/t602x USB4 NHI DARTs (`usb4_N_dart`) and PCIe-C tunnel DARTs (`apciecN_dart`) now name their engine's power domain (`ps_atcN_cio` / `ps_atcN_pcie`). Before this, a DART could probe with its block off and SError on the first register read. On non-Ultra M1/M2 `ATCn_PCIE` is always-on, so the PCIe-C DARTs now take the DART driver's retained-domain path (no save on suspend, no reset on resume). A new lint, [scripts/dtc apple-dart-pd-check](https://github.com/aurora-silicon/linux/commit/6539f980c1ec), enforces it.
+- [AsahiLinux/linux#678](https://github.com/AsahiLinux/linux/issues/678) (open): on M1 Mac mini, Thunderbolt networking RX is capped at about 9 Gbps (vs 27 Gbps TX) by per-packet DART map/unmap and `apple_dart_domain_flush_tlb` in `tbnet_poll()`. This is the first public measurement of DART mapping cost on an Apple USB4 DMA path. GPU DMA mostly uses long-lived mappings, but streaming paths should be profiled for the same cost.
+- [aurora-silicon/u-boot#62](https://github.com/aurora-silicon/u-boot/issues/62) (open): U-Boot's `apple_dart` TLB flush spins forever on BUSY (Linux bounds it at 100 µs). [aurora-silicon/u-boot#65](https://github.com/aurora-silicon/u-boot/pull/65) (open) stops U-Boot from bringing up PCIe unless USB is started at boot, since the OS resets every port anyway.
+
+**Tunnel lifecycle, power management, MSI**
+
+- Aurora T6050 (M5) USB4 router sleep-in-place series: the tunnelled PCIe port is taken down with `PME_Turn_Off` to L2 before the routers sleep, and its DART is saved. A tunnel that disappears with its dock across sleep is closed as an unplug, and its functions return with the dock ([@49de17d](https://github.com/aurora-silicon/linux/commit/49de17df86f5), [@28b371b](https://github.com/aurora-silicon/linux/commit/28b371b9fab6), [@4753de8](https://github.com/aurora-silicon/linux/commit/4753de83251a), [@5a72f37](https://github.com/aurora-silicon/linux/commit/5a72f3765353)). This is the first Apple-specific reference for the parent/child order across suspend with a PCIe tunnel up (Phase 2).
+- [aurora-silicon/linux#2692](https://github.com/aurora-silicon/linux/pull/2692) (merged): native CIO deep sleep on the M4 MacBook Air no longer refuses a partner with no PCIe tunnel. T6050 still refuses a sleep with no tunnel.
+- [aurora-silicon/linux@5f983e2](https://github.com/aurora-silicon/linux/commit/5f983e28d869): `PCI: apple-msi` replays port MSI doorbell routing at noirq resume, because a T8142 platform wake resets it while the PCI core restores only the endpoint MSI capability. This is a candidate failure mode for tunnelled-endpoint MSI after resume.
+- [aurora-silicon/linux#2405](https://github.com/aurora-silicon/linux/pull/2405) / [#2326](https://github.com/aurora-silicon/linux/issues/2326) (open): the ACIO start retries the CIO reset deassert because it times out on resume with a USB4 tunnel up. The root cause is unknown.
+- [aurora-silicon/linux#2257](https://github.com/aurora-silicon/linux/pull/2257) (open): Thunderbolt PCIe tunnels on every M1/M2 Ultra port. ATC tunnel-clock and DART tunnel paths are now selected by IP compatible (`apple,t8103-atcphy` and others) instead of by machine.
+- AsahiLinux/linux `bits/170-atc`: the ATC PHY gained a USB4 pipehandler state and initial M3/T8122 Thunderbolt support ([ce5caa7](https://github.com/AsahiLinux/linux/commit/ce5caa745f52), [13c3e8e](https://github.com/AsahiLinux/linux/commit/13c3e8e5188b)). The upstream counterpart is "phy: apple: atc: Add M3 support" [v2](https://patchwork.kernel.org/series/1218609/).
+
+**Upstream Thunderbolt core**
+
+- "thunderbolt: Add support platform NHI driver" [v3](https://patchwork.kernel.org/series/1219533/) (MediaTek, 2026-11-23): drops `CONFIG_USB4`'s hard `depends on PCI`, splits PCIe NHI and ICM into an opt-in `thunderbolt_pci.ko`, and adds an MMIO platform NHI with runtime PM. The binding is ACPI-only, but this is the core refactor that a non-PCI Apple ACIO NHI also needs. It also lengthens the lane-adapter link-up timeout and drops a `WARN_ON()` in `tb_disconnect_pci()`.
+- "thunderbolt: cancel the queued control requests on teardown" [RFC v3](https://patchwork.kernel.org/series/1216887/): fixes a use-after-free of the control channel in `tb_domain_remove()` that is relevant to surprise removal and NHI teardown.
+
+**Not actionable this week:** NVIDIA/open-gpu-kernel-modules#972 and aurora-silicon/linux#8 had no activity. AsahiLinux/m1n1 and aurora-silicon/m1n1 had only alias, firmware-version and hypervisor changes. AsahiLinux/asahi-installer and ublue-os/bazzite had nothing eGPU-relevant (Bazzite moved to kernel 7.3.4-ogc10).
+
+### 2026-11-30 weekly watch (2026-11-23 → 2026-11-30)
+
+**AMD eGPU first light on Apple Silicon (Phase 3 precedent)**
+
+- [aurora-silicon/linux#3625](https://github.com/aurora-silicon/linux/pull/3625) (open), "first M2 eGPU": an **RX 7900 XTX** in a JHL9480 TB5 enclosure binds and renders on a J413 (M2 Air, T8112). amdgpu brings up PSP, SMU, DMUB and all rings with no AER. radeonsi readback is exact, RADV vkmark works, and amdgpu unbind/rebind across Thunderbolt deauthorize/reauthorize passes 3/3. It needed three platform fixes:
+  - The T8112 and T600x PCIe-C DARTs use a 32-bit profile. The ADT gives vm-base 0 and vm-size 4 GiB, but the driver had programmed them as 42-bit, so every upstream DMA read was Completer-Aborted with **no DART fault**.
+  - The MSI doorbell page (`0xfffff000`) is kept out of the tunnel IOVA space. When the allocator handed it to the GPU, GPU DMA writes were taken as millions of MSIs and the fence interrupts were lost.
+  - Each tunnel gets an `apple,dma-range`, and the tunnel power domain is held in s2idle (`s2idle_hold_domain`). Without the hold the GPU came back in D3cold.
+  - Still failing: amdgpu resumed cleanly on 1 of 3 s2idle cycles (the non-ACPI "S3 suspend aborted → MODE1 reset → device lost" path). SDMA GTT↔VRAM runs at only 5–6 Gb/s. Untested: deep S2R, a monitor on the eGPU, and physical unplug.
+- [aurora-silicon/linux#3466](https://github.com/aurora-silicon/linux/pull/3466) (merged) and [#3464](https://github.com/aurora-silicon/linux/pull/3464) (merged): an **R9 390X (Hawaii)** over TB5 on an M5 Pro (T6050) now initializes under both amdgpu (CIK) and radeon, and RADV plus radeonsi run on stock Fedora Mesa 26.2.7.
+  - Root cause: Apple PCIe BARs are `IORESOURCE_MEM_NONPOSTED`, so VRAM BOs are mapped Device-nGnRnE. Plain `memset()`/`memcpy()` and compiler-merged stores into them take alignment faults, and `memset(0)` emits `dc zva`, which the fabric answers with an asynchronous SError.
+  - amdgpu ReBAR asked for an 8 GB BAR0, which did not fit in the tunnel's 8 GB window, and fell back to 256 MB. This supports the "ReBAR is not a first-light prerequisite" rule.
+- Follow-ups (open): [#3487](https://github.com/aurora-silicon/linux/pull/3487) covers the remaining amdgpu VRAM-BO paths (GFX6–12, SDMA, VCN, PowerPlay). [#3518](https://github.com/aurora-silicon/linux/pull/3518) covers non-posted ROM, SMU and BAR0 mappings, including `pci_map_rom()`, and fixes a **16 KiB host-page sub-page bug in `amdgpu_vm_update_range()`**. [#3486](https://github.com/aurora-silicon/linux/pull/3486) adds PCI core handling: no `resourceN_wc`, and uncached BAR mmaps on non-posted BARs. These came from the November "USB4 eGPU non-posted BAR support for amdgpu/TTM" sync ([#766](https://github.com/aurora-silicon/linux/pull/766)).
+
+**Intel (Phase 4 precedent)**
+
+- [aurora-silicon/linux#3520](https://github.com/aurora-silicon/linux/pull/3520) (open) builds `drm/xe` on arm64 16 KiB kernels.
+  - It drops the `PAGE_SIZE_4KB` Kconfig dependency, fixes `PAGE_SIZE`/`PAGE_SHIFT` misuse in the GuC, ring, migrate and BO code, and routes LMEM through `ioremap_np()`, uncached TTM and fault-time migration.
+  - It is compile- and host-test-only; there is no Arc card in that lab. Together with the Arc Pro B60 BAR-read result from last week, this is the first concrete list of xe changes for Apple Silicon.
+
+**PCIe resources, MPS, DMA trust**
+
+- [aurora-silicon/linux#2154](https://github.com/aurora-silicon/linux/pull/2154) merged as [@1102ece](https://github.com/aurora-silicon/linux/commit/1102ece017fd) (`PORT_PREFMEM_ENABLE` on cold-initialized tunnel ports).
+- [aurora-silicon/linux#3592](https://github.com/aurora-silicon/linux/pull/3592) (open): Apple tunnel root ports come out of reset at 128-byte MPS, and the whole tunnel hierarchy inherits it. A per-host-bridge `mps_performance` policy (MRRS clamped to MPS) raised RX 7900 XTX SDMA from about 48/50 to 52/55 Gb/s on a K114s. The `safe` policy gives no gain because every TB enclosure has hot-plug bridges.
+- [@b30c01c](https://github.com/aurora-silicon/linux/commit/b30c01cad847) / [@0c355d5](https://github.com/aurora-silicon/linux/commit/0c355d539c7f): `pci_host_bridge.no_reassign_bus` keeps bootloader bus numbers on adopted Apple hosts. The bootloader's `iommu-map` names endpoints by RID, so renumbering breaks RID→SID routing.
+- [@027c947](https://github.com/aurora-silicon/linux/commit/027c9476464d), reverted by [@4522dde](https://github.com/aurora-silicon/linux/commit/4522dde38ec2); still open as [#2992](https://github.com/aurora-silicon/linux/pull/2992):
+  - On DT systems, devices below an `external-facing` port are no longer marked untrusted or removable, because `arch_pci_dev_is_removable()` is ACPI-only.
+  - So Apple-tunnelled devices get no strict DMA domain, no swiotlb bouncing of sub-16 KiB buffers, and ATS stays allowed. The same gap affects amdgpu's external/removable classification.
+  - The fix was reverted until dock NVMe/NIC throughput is measured on one Mac per USB4 generation.
+- Upstream [PCI: Serialize bridge window sizing and resource assignment v3](https://patchwork.kernel.org/series/1222664/) (2026-11-25). Upstream [PCI: apple: Release port IRQs and domains on driver detach](https://patchwork.kernel.org/series/1223095/) (2026-11-26). Upstream [iommu/apple-dart: Properly check the error v2](https://patchwork.kernel.org/series/1226634/) (2026-11-30): an ERR_PTR from `pci_device_group()` was dereferenced.
+
+**M1 (T8103/J313) transport and lifecycle**
+
+- [@0a0a2ac](https://github.com/aurora-silicon/linux/commit/0a0a2ac1fd1a) and [@05a43e1](https://github.com/aurora-silicon/linux/commit/05a43e16a006) fix an ACIO firmware crash on hotplug on M1.
+  - The crash: `tb_retimer_scan()` probed a non-existent retimer and then wrote `PORT_CS_1` while PND was still set. The ACIO co-processor panicked (`assert_id=1313`) and the host router died.
+  - The fix skips retimer scans on Apple NHIs (`QUIRK_NO_RETIMER_SCAN`) and waits for sideband idle before writing.
+  - Tested on a **J313 with an ASM2464 USB4 NVMe enclosure (40 Gbps, 2.8 GB/s)** across cold boot, hot-unplug/replug and S2R. This is a public generic-PCIe-endpoint-over-USB4 result on the exact target board.
+- M1 suspend-to-RAM landed: [@e8f3f34](https://github.com/aurora-silicon/linux/commit/e8f3f34255) adds the sleep driver and [@8cc14f3](https://github.com/aurora-silicon/linux/commit/8cc14f33ff65) enables it on J313.
+  - [@c1166e0](https://github.com/aurora-silicon/linux/commit/c1166e01a559): firmware sleep removes power from the whole PCIe complex, and the ports' clocks, interrupt masks, **MSI setup and RID→SID map** are lost. They are now saved and restored.
+  - [@fba4ec5](https://github.com/aurora-silicon/linux/commit/fba4ec5680bf): a function is put back in D0 before its state is restored. Without it, MSI re-enable fails with -EINVAL.
+- T8103 ACIO deep-sleep teardown: [@834e5de](https://github.com/aurora-silicon/linux/commit/834e5defedc6), [@bbd2152](https://github.com/aurora-silicon/linux/commit/bbd215282cce), [@ff817bf](https://github.com/aurora-silicon/linux/commit/ff817bf9845c), [@dbb7b44](https://github.com/aurora-silicon/linux/commit/dbb7b44b3d99).
+  - Removing power from `ps_atc*_cio` while router firmware is active **resets the SoC**. The router must enter ACIO sleep first, and a failed sleep now keeps the domain up.
+  - The ATC PHY and dummy-PIPE state must be restored after deep sleep. Otherwise restarting the router resets the SoC.
+  - [@e1924d0](https://github.com/aurora-silicon/linux/commit/e1924d043f38) allows PCIe-C DART tunnel state save/restore with the M1's non-locking tunables.
+- [@46ca1b6](https://github.com/aurora-silicon/linux/commit/46ca1b6a5718) refills the link-lost restart budget after a rebuilt domain. Open [#1245](https://github.com/aurora-silicon/linux/pull/1245) adds a slow 120 s retry for a port whose peer stays away.
+- [@3e72a0c](https://github.com/aurora-silicon/linux/commit/3e72a0ce5a9b): `igc` behind a tunnelled PCIe-C port can be removed in order before deep sleep (CalDigit TS5 dock). This is a reference for orderly endpoint teardown.
+- DT: [@857b0ab](https://github.com/aurora-silicon/linux/commit/857b0abe13f3) wires the T8103 USB4 DP-IN AIC interrupts; before, the NHI fell back to 20 ms polling. [@a90a2bf](https://github.com/aurora-silicon/linux/commit/a90a2bfab82d) enables CLKREQ/L1SS on J313 port00. Open [#3551](https://github.com/aurora-silicon/linux/pull/3551) moves the T8103 PCIe-C tunnel PIODMA engines under the tunnel nodes.
+- [AsahiLinux/m1n1#771](https://github.com/AsahiLinux/m1n1/pull/771) (merged, [5d915ba](https://github.com/AsahiLinux/m1n1/commit/5d915bad07)): ACIO/NHI tunables and `thunderbolt-drom` are now copied by ADT/FDT MMIO address matching, not DT aliases. Test setups need m1n1 and kernel DTs that agree on node addresses.
+
+**Upstream Thunderbolt core**
+
+- [thunderbolt + atlantic: preserve dock across s2idle; fix surprise-removed deadlock](https://patchwork.kernel.org/series/1222107/) (v1, 2026-11-25): an opt-in `thunderbolt.s2idle_preserve`. It also fixes an atlantic deadlock when a dock is unplugged during sleep, which is a surprise-removal precedent.
+- [Qualcomm USB4 host router](https://patchwork.kernel.org/series/1221267/) (RFC, 2026-11-24): a second non-PCI, DT-based USB4 host. It carries generic NHI changes (non-MSI-X ring IRQs, a `pre_switch_suspend` hook, `TB_TIMEOUT` 500 ms) and joins the still-forming USB4 DT-binding discussion that Apple ACIO also depends on.
+- [phy: apple: atc: Add M3 support v3](https://patchwork.kernel.org/series/1222158/) (2026-11-25).
+- Sven Peter's Apple USB4 series still has no new revision ([v2, 2026-09-06](https://patchwork.kernel.org/series/1159177/)).
+
+**Not actionable this week:** NVIDIA/open-gpu-kernel-modules#972 (no activity since 2026-10-03). aurora-silicon/linux#8 (closed 2026-10-08). aurora-silicon/m1n1 (agent and CI policy only). aurora-silicon/u-boot (boot, MTP and CI only; #62 and #65 are unchanged from last week). AsahiLinux/docs (keyboard layout). AsahiLinux/asahi-installer (Python bump). AsahiLinux/linux (display, audio and Type-C only). ublue-os/bazzite (kernel 7.3.5-ogc2/ogc3 and GNOME fixes only).
+
 ## Critical eGPU precedent: non-standard ARM PCIe
 
 Although NVIDIA is not a target of this project, the NVIDIA RTX 3090 work is an important architectural reference because it demonstrates that a discrete high-end PCIe GPU can operate on a non-standard Arm platform when platform and GPU-driver DMA assumptions are handled correctly.
@@ -122,6 +214,8 @@ Linux Thunderbolt itself has explicit hotplug/tunnel handling, including queued 
 ## Intel
 
 No Apple Silicon + Intel Xe eGPU path is being treated as established yet.
+
+As of 2026-11-23 the only public data point is [aurora-silicon/linux#2154](https://github.com/aurora-silicon/linux/pull/2154): an Intel Arc Pro B60 behind an M1 Max USB4 tunnel had readable BAR0/VRAM once the Apple root port's prefetchable-window enable was written. That shows BAR reachability only. It does not show xe binding, DMA or display.
 
 Intel remains Phase 4 because the platform work should first prove that a generic external PCIe device and AMD GPU can survive the full lifecycle. Then compare xe/i915 requirements against the same transport, DART, DMA, reset and external-device layers.
 
