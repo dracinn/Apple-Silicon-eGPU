@@ -100,6 +100,53 @@ A September 2026 kernel series adds initial USB4/Thunderbolt support for Apple M
 
 **Not actionable this week:** NVIDIA/open-gpu-kernel-modules#972 (no activity since 2026-10-03). aurora-silicon/linux#8 (closed 2026-10-08). aurora-silicon/m1n1 (agent and CI policy only). aurora-silicon/u-boot (boot, MTP and CI only; #62 and #65 are unchanged from last week). AsahiLinux/docs (keyboard layout). AsahiLinux/asahi-installer (Python bump). AsahiLinux/linux (display, audio and Type-C only). ublue-os/bazzite (kernel 7.3.5-ogc2/ogc3 and GNOME fixes only).
 
+### 2026-12-07 weekly watch (2026-11-30 → 2026-12-07)
+
+**AMD eGPU path: Aurora merged last week's open work.** These changes are in Aurora `main` only, not mainline.
+
+- [aurora-silicon/linux#3625](https://github.com/aurora-silicon/linux/pull/3625) (merged 2026-12-01) adds the T8112 32-bit PCIe-C DART profile, keeps the MSI doorbell page out of the tunnel IOVA space, and adds `s2idle_hold_domain` for T8112/T600x tunnels. The doorbell clamp also applies to the T8103 (M1) tunnel DARTs (`apple,t8103-usb4-dart`).
+- [aurora-silicon/linux#4461](https://github.com/aurora-silicon/linux/pull/4461) (merged 2026-12-05, from [aurora-silicon/linux#3796](https://github.com/aurora-silicon/linux/pull/3796)) derives the T600x tunnel DART's 32-bit profile from DT `apple,dma-range` instead of a per-SoC check. Open [aurora-silicon/linux#4251](https://github.com/aurora-silicon/linux/pull/4251) moves T6040 to the full 42-bit profile.
+- Non-posted-BAR driver fixes merged: amdgpu [aurora-silicon/linux#3518](https://github.com/aurora-silicon/linux/pull/3518) and [aurora-silicon/linux#3487](https://github.com/aurora-silicon/linux/pull/3487) (2026-12-02), radeon [aurora-silicon/linux#3486](https://github.com/aurora-silicon/linux/pull/3486) (2026-12-03). `pci_map_rom()` now uses `ioremap_np()` for non-posted ROM BARs. Still open: [aurora-silicon/linux#4068](https://github.com/aurora-silicon/linux/pull/4068), where `amdgpu_mode_dumb_mmap()` gave plymouthd a SIGBUS on J413 + RX 7900 XTX because scanout BOs were mapped from a non-posted BAR0.
+- [aurora-silicon/linux#3894](https://github.com/aurora-silicon/linux/pull/3894) (merged 2026-12-02, fixes [aurora-silicon/linux#3754](https://github.com/aurora-silicon/linux/issues/3754)) makes ReBAR work on Apple TB hosts. Two fixes: `pbus_reassign_bridge_resources()` now releases empty 2 MiB windows held by unused hotplug downstream ports on the TB switch, and `amdgpu_device_resize_fb_bar()` steps down through supported sizes instead of falling back to 256 MiB. Result: 1 GiB BAR0 in a 2 GiB T8112 aperture, 4 GiB BAR0 in an 8 GiB aperture.
+
+**DART/IOMMU and DMA coherency**
+
+- [aurora-silicon/linux#3117](https://github.com/aurora-silicon/linux/pull/3117) (merged) reports `IOMMU_CAP_CACHE_COHERENCY` only for DMA-coherent devices behind unlocked DARTs, so coherency is per device and not assumed.
+- [aurora-silicon/linux#3310](https://github.com/aurora-silicon/linux/pull/3310) (merged 2026-12-07): if DART TLB retirement fails on unmap, the domain's streams are stopped (or the kernel panics) and new mappings are refused. Before, the IOVA could be reused while the DART still translated it.
+- [aurora-silicon/linux#4652](https://github.com/aurora-silicon/linux/pull/4652) (merged 2026-12-06) validates IOVA bounds and 64-bit page counts in `io-pgtable-dart`.
+- [aurora-silicon/linux#4220](https://github.com/aurora-silicon/linux/pull/4220) (merged) restores CIO DART clock protection on wake. [aurora-silicon/linux#3809](https://github.com/aurora-silicon/linux/pull/3809) (merged) restores T6030 port DARTs before noirq retraining. Open [aurora-silicon/linux#3962](https://github.com/aurora-silicon/linux/pull/3962) releases clock protection for every removed USB4 port DART; a J713 hung on the first unplug after a docked sleep.
+
+**Apple PCIe host, USB4 and power management**
+
+- [aurora-silicon/linux#4569](https://github.com/aurora-silicon/linux/pull/4569) (merged): per-device and per-bus sysfs rescans return `-EOPNOTSUPP` on reset-sensitive Apple host bridges. A global `/sys/bus/pci/rescan` still covers TB/USB4 tunnel hosts.
+- [aurora-silicon/linux#3495](https://github.com/aurora-silicon/linux/pull/3495) (merged) suppresses L1 substates during sleep and adds a `pm_state_change` hook to `pcie-apple`. [aurora-silicon/linux#4739](https://github.com/aurora-silicon/linux/pull/4739) (merged) sets a 3.146 ms default LTR ceiling for endpoints left at 0 ns.
+- M1 (T8103): [aurora-silicon/linux#3223](https://github.com/aurora-silicon/linux/pull/3223) (merged) lets the ATC PCIe power domains power off when idle and fixes PCIe-C reset ordering in `apple_cio_start()`. [aurora-silicon/linux#3551](https://github.com/aurora-silicon/linux/pull/3551) moves the PIODMA nodes under the tunnel nodes, and [aurora-silicon/linux#3845](https://github.com/aurora-silicon/linux/pull/3845) stops `apple-piodma` binding tunneled PCIe-C engines until init/teardown ordering exists. Both were tested on J313 + CalDigit TS5.
+- Tunnel DT enablement merged for T6031/T6034 ([aurora-silicon/linux#4014](https://github.com/aurora-silicon/linux/pull/4014)), T6002 ([aurora-silicon/linux#3633](https://github.com/aurora-silicon/linux/pull/3633)) and T6022 ([aurora-silicon/linux#3634](https://github.com/aurora-silicon/linux/pull/3634)).
+- Open [aurora-silicon/linux#3959](https://github.com/aurora-silicon/linux/pull/3959) and [aurora-silicon/linux#3960](https://github.com/aurora-silicon/linux/pull/3960): during CIO wake, a router that has gone away is handled as an unplug instead of a panic, and an unplugged peer no longer costs a 34 s wait.
+- New lifecycle failures, both open: [aurora-silicon/linux#4767](https://github.com/aurora-silicon/linux/issues/4767), where an attached TB eGPU made M5 Pro reboots hang or panic (22/40 with nouveau bound, 1/15 without), and [aurora-silicon/linux#4725](https://github.com/aurora-silicon/linux/issues/4725), where USB4 firmware link recovery on T6050 + a TB5 enclosure leaves the link in "Dead End" until replug.
+- Unchanged and still open: [aurora-silicon/linux#3592](https://github.com/aurora-silicon/linux/pull/3592) (MPS) and [aurora-silicon/linux#2992](https://github.com/aurora-silicon/linux/pull/2992) (external-facing classification).
+
+**Intel and other drivers**
+
+- [aurora-silicon/linux#3520](https://github.com/aurora-silicon/linux/pull/3520) (drm/xe, arm64 16 KiB pages and non-posted LMEM BARs) merged 2026-12-03. It is still host-tested only; no Arc card has been tested.
+- [aurora-silicon/linux#3519](https://github.com/aurora-silicon/linux/pull/3519) (nouveau, merged) adds non-posted BARs and non-coherent PCIe DMA. Diagnostic only for this project.
+
+**AsahiLinux/linux**
+
+- `asahi-soc/for-next` (2026-12-03) adds M3 (T8122/T603x) internal PCIe DT nodes and bindings ([00fdfef7c08b](https://github.com/AsahiLinux/linux/commit/00fdfef7c08b)). These are internal PCIe, not USB4 tunnels.
+- The `fairydust` branch marks T8103 `ps_atc1_common` always-on as a DP-altmode hack ([a902cbce28b5](https://github.com/AsahiLinux/linux/commit/a902cbce28b5)). This is the opposite of Aurora's idle power-off in [aurora-silicon/linux#3223](https://github.com/aurora-silicon/linux/pull/3223).
+
+**Upstream lists**
+
+- Ilpo Järvinen, "PCI: Resource release fixes and improvements", v1 (2026-12-01) and v2 ([series 1232548](https://patchwork.kernel.org/project/linux-pci/list/?series=1232548), 2026-12-05). BAR-resize rollback releases everything before restoring, the new size is set only after release, and resources with children are not released. This is the same path that [aurora-silicon/linux#3894](https://github.com/aurora-silicon/linux/pull/3894) patches.
+- "thunderbolt: Add platform NHI driver and modularize PCIe NHI" v4 ([series 1232764](https://patchwork.kernel.org/project/linux-usb/list/?series=1232764), 2026-12-05): fixes the `nhi_probe()` unwind and adds non-MSI-X interrupt handling. This is the generic base for a non-PCI Apple NHI.
+- "PCI: apple: Fix device node leak in `apple_msi_init()`" ([series 1230160](https://patchwork.kernel.org/project/linux-pci/list/?series=1230160)).
+- "PCI: Avoid D3 in runtime PM for AMD gfx v12 PCIe switch upstream port" v2 ([series 1234053](https://patchwork.kernel.org/project/linux-pci/list/?series=1234053), AMD, 2026-12-07). The RDNA4 internal switch upstream port [1002:1478] can hang the system when the link above it leaves L1 from D3hot. The port now stays in D0 at runtime; system suspend still uses D3.
+- "PCI: Don't move a window's start when it holds a non-power-of-2 resource" v2 ([series 1229406](https://patchwork.kernel.org/project/linux-pci/list/?series=1229406)) and "thunderbolt: Always generate the USB4 host router UUID" v2 ([series 1232431](https://patchwork.kernel.org/project/linux-usb/list/?series=1232431)).
+- No new revision of the Apple M1/M2/M3 USB4 series (still v2) or of the bridge-window serialization series (still v3, 2026-11-25).
+
+**Not actionable this week:** NVIDIA/open-gpu-kernel-modules#972 (no activity since 2026-10-03). aurora-silicon/linux#8 (closed). aurora-silicon/m1n1 (CODEOWNERS only). aurora-silicon/u-boot (EFI boot, MTP keyboard and xHCI only). AsahiLinux/m1n1 (kboot reserved-memory naming and the asahi-adt port). AsahiLinux/docs and AsahiLinux/asahi-installer (no commits). ublue-os/bazzite (kernel 7.3.6-ogc2 to ogc4, anti-cheat and Waydroid only).
+
 ## Critical eGPU precedent: non-standard ARM PCIe
 
 Although NVIDIA is not a target of this project, the NVIDIA RTX 3090 work is an important architectural reference because it demonstrates that a discrete high-end PCIe GPU can operate on a non-standard Arm platform when platform and GPU-driver DMA assumptions are handled correctly.
