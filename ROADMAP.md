@@ -17,7 +17,7 @@
 - [ ] Verify PCIe configuration-space access
 - [ ] Verify PCI bridge hierarchy and upstream windows
 - [ ] Verify endpoint BAR assignment
-- [ ] Verify resource reassignment when BARs do not fit initially
+- [ ] Verify resource reassignment when BARs do not fit initially *(2026-12-14 upstream note: [aurora-silicon/linux#4249](https://github.com/aurora-silicon/linux/pull/4249) proposes `pci=noiovbars` so SR-IOV VF BARs do not exhaust bounded Apple tunnel bridge windows; [#3592](https://github.com/aurora-silicon/linux/pull/3592) tracks raising the 128-byte tunnel MPS default.)*
 - [ ] Verify MSI/MSI-X interrupts
 - [ ] Verify PCIe AER reporting and recovery
 
@@ -25,7 +25,7 @@
 
 ## Phase 2 — DART, DMA and device lifecycle
 
-- [ ] Validate Apple DART/IOMMU mappings
+- [ ] Validate Apple DART/IOMMU mappings *(2026-12-14 upstream note: `aurora-silicon/linux` merged fail-closed DART TLB retirement [#3310](https://github.com/aurora-silicon/linux/pull/3310), stream-map/high-SID validation [#5885](https://github.com/aurora-silicon/linux/pull/5885), shutdown DART gating [#5594](https://github.com/aurora-silicon/linux/pull/5594), and full 42-bit `T6040` PCIe-C IOVA windows [#4251](https://github.com/aurora-silicon/linux/pull/4251).)*
 - [ ] Determine actual PCIe DMA coherency behavior on M1/T8103
 - [ ] Validate CPU/device cache maintenance and DMA synchronization
 - [ ] Test DMA across representative buffer sizes and alignments
@@ -33,7 +33,7 @@
 - [ ] Test PCIe link retraining/recovery
 - [ ] Test Thunderbolt/USB4 hotplug
 - [ ] Test surprise removal safely
-- [ ] Test suspend/resume and parent/child ordering
+- [ ] Test suspend/resume and parent/child ordering *(2026-12-14 upstream note: `aurora-silicon/linux` merged native CIO sleep for s2idle with active PCIe tunnels [#5332](https://github.com/aurora-silicon/linux/pull/5332), `tb->lock` deadlock fix [#5411](https://github.com/aurora-silicon/linux/pull/5411), and shutdown/reboot quiescing [#5927](https://github.com/aurora-silicon/linux/pull/5927)/[#5921](https://github.com/aurora-silicon/linux/pull/5921); open [#3962](https://github.com/aurora-silicon/linux/pull/3962) fixes a post-sleep unplug DART clock-protection hang.)*
 - [ ] Document failure modes and required instrumentation
 
 **Gate:** a generic endpoint must complete DMA and reset/recovery tests without silent corruption or IOMMU faults.
@@ -42,8 +42,8 @@
 
 - [ ] Enumerate a supported AMD GPU
 - [ ] Confirm PCI bridge windows and all required GPU BARs
-- [ ] Bind upstream amdgpu without Apple-specific GPU-driver changes where possible
-- [ ] Validate external/removable-device classification
+- [ ] Bind upstream amdgpu without Apple-specific GPU-driver changes where possible *(2026-12-14 upstream note: open [aurora-silicon/linux#4068](https://github.com/aurora-silicon/linux/pull/4068) addresses an `amdgpu` dumb-buffer `SIGBUS` behind non-posted VRAM BARs (`IORESOURCE_MEM_NONPOSTED`) observed with an RX 7900 XTX over Thunderbolt on J413.)*
+- [ ] Validate external/removable-device classification *(2026-12-14 upstream note: open [aurora-silicon/linux#2992](https://github.com/aurora-silicon/linux/pull/2992) marks PCI devices below DT `external-facing` ports as untrusted and removable on arm64 without ACPI.)*
 - [ ] Validate VBIOS discovery path for an external GPU
 - [ ] Validate VRAM/GART and DMA
 - [ ] Validate command submission
